@@ -6,6 +6,7 @@
 #include <zmk/matrix_transform.h>
 #include <dt-bindings/zmk/hid_usage_pages.h>
 #include <dt-bindings/zmk/keys.h>
+#include <dt-bindings/zmk/modifiers.h>
 #include "dynamic_keymap.h"
 #include <dt-bindings/zmk/keychron.h>
 
@@ -342,11 +343,30 @@ void set_zmk_keymap(uint8_t layer, uint8_t row, uint8_t column, uint16_t keycode
             QK_LAYER_MOD_GET_MODS(keycode)); // mod_to_zmk(QK_LAYER_MOD_GET_MODS(keycode))<<24;
         break;
 
-    case QK_MOD_TAP ... QK_MOD_TAP_MAX:
+    case QK_MOD_TAP ... QK_MOD_TAP_MAX: {
+        uint8_t mods = mod_to_zmk(QK_MODS_GET_MODS(keycode));
         binding.behavior_dev = "mod_tap"; //"&mt";
-        binding.param1 = mod_to_zmk_kc(QK_MODS_GET_MODS(keycode));
+        if (mods) {
+            // Carry the full modifier mask in bits 31-24 so that hold presses
+            // every configured modifier. The lowest set modifier is kept as the
+            // base key usage: it gets registered once via the key press and once
+            // via the mask, and both are unregistered on release (ref counts
+            // balance).
+            uint8_t base_mod = 0;
+            for (int i = 0; i < 8; i++) {
+                if (mods & (1 << i)) {
+                    base_mod = i;
+                    break;
+                }
+            }
+            binding.param1 = ((uint32_t)mods << 24) | (HID_USAGE_KEY << 16) |
+                             (HID_USAGE_KEY_KEYBOARD_LEFTCONTROL + base_mod);
+        } else {
+            binding.param1 = 0;
+        }
         binding.param2 = QK_MODS_GET_BASIC_KEYCODE(keycode);
         break;
+    }
     case QK_MACRO ... QK_MACRO_MAX:
         binding.behavior_dev = "zm_ma";
         binding.param1 = 0x770000 | (keycode & 0xff);
@@ -771,7 +791,12 @@ void generate_launcher_keymaps(void) {
 
                     } else if (memcmp(behavior_dev, "mod_tap", 7) == 0) { //&mt
 
-                        uint8_t mod = binding->param1;
+                        uint32_t mt_param1 = binding->param1;
+                        // Multi-modifier encodings carry the full mask in bits
+                        // 31-24; legacy single-modifier bindings store a bare
+                        // modifier usage there instead.
+                        uint8_t mt_mods = SELECT_MODS(mt_param1);
+                        uint8_t mod = mt_param1 & 0xFF;
                         uint32_t keycode = binding->param2;
                         LOG_DBG("mod_tap,mod:%d,keycode:%x", mod, keycode);
                         if (mod == RSFT && keycode == RET) {
@@ -799,7 +824,11 @@ void generate_launcher_keymaps(void) {
                             }
                         } else
                             gen_launcher_keymaps[layer][row][column] =
-                                QK_MOD_TAP | (mod_kc_to_launcher(mod) << 8) | (keycode & 0xff);
+                                QK_MOD_TAP |
+                                ((mt_mods ? mod_to_launcher(mt_mods)
+                                          : mod_kc_to_launcher(mod))
+                                 << 8) |
+                                (keycode & 0xff);
 
                     } else if (memcmp(behavior_dev, "sticky_layer", 12) == 0) { //&sl
 
