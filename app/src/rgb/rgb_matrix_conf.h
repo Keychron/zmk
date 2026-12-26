@@ -29,6 +29,10 @@
 #define ENABLE_RGB_EFFECT_MIXED_RGB   // 23
 #define ENABLE_RGB_EFFECT_PER_KEY_RGB // 24
 #endif
+#define ENABLE_RGB_EFFECT_RIPPLE // 25, after the Keychron modes so that existing numbers stay valid
+#ifdef CONFIG_KEYCHRON_RGB_ENABLE
+#define ENABLE_RGB_EFFECT_KEY_COLOR_RIPPLE // 26
+#endif
 // #define ENABLE_RGB_EFFECT_RUN                       //23
 
 enum rgb_effects {
@@ -104,6 +108,12 @@ enum rgb_effects {
 #endif
 #ifdef ENABLE_RGB_EFFECT_MIXED_RGB
     RGB_EFFECT_MIXED_RGB,
+#endif
+#ifdef ENABLE_RGB_EFFECT_RIPPLE
+    RGB_EFFECT_RIPPLE,
+#endif
+#ifdef ENABLE_RGB_EFFECT_KEY_COLOR_RIPPLE
+    RGB_EFFECT_KEY_COLOR_RIPPLE,
 #endif
 
 #ifdef ENABLE_RGB_EFFECT_RUN
