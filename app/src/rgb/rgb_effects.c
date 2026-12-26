@@ -28,6 +28,8 @@ bool solid_reactive_multiwide(effect_params_t *params);
 bool solid_reactive_multinexus(effect_params_t *params);
 bool splash(effect_params_t *params);
 bool solid_splash(effect_params_t *params);
+bool ripple(effect_params_t *params);
+bool key_color_ripple(effect_params_t *params);
 bool rgb_run(effect_params_t *params);
 bool solid_color(effect_params_t *params);
 bool led_eff_indicators(effect_params_t *params);
@@ -116,6 +118,12 @@ rgb_effect_func rgb_effect_funcs[] = {
 #endif
 #ifdef ENABLE_RGB_EFFECT_MIXED_RGB
     mixed_rgb,
+#endif
+#ifdef ENABLE_RGB_EFFECT_RIPPLE
+    ripple,
+#endif
+#ifdef ENABLE_RGB_EFFECT_KEY_COLOR_RIPPLE
+    key_color_ripple,
 #endif
 
 #ifdef ENABLE_RGB_EFFECT_RUN
@@ -821,6 +829,101 @@ bool solid_splash(effect_params_t *params) {
 }
 
 #endif
+
+#ifdef ENABLE_RGB_EFFECT_RIPPLE
+
+#define RIPPLE_BACKGROUND 38 // share of the brightness that stays lit, of 255
+#define RIPPLE_LIFE 640      // scaled ticks until a ring is gone
+#define RIPPLE_FLASH 280     // scaled ticks until the flash of the pressed key is gone
+#define RIPPLE_WIDTH 28      // half width of a ring in LED coordinates
+#define RIPPLE_GAIN 400      // strength of a new ring, above 255 keeps its crest flat
+
+static uint8_t ripple_blend(uint8_t from, uint8_t to, uint8_t amount) {
+    return from + ((to - from) * amount) / 255;
+}
+
+static uint8_t ripple_ring(uint8_t dist, uint16_t tick) {
+    int16_t offset = dist - (tick * 27) / 64;
+    if (offset <= -RIPPLE_WIDTH || offset >= RIPPLE_WIDTH)
+        return 0;
+    uint16_t crest = 255 - (offset * offset * 255) / (RIPPLE_WIDTH * RIPPLE_WIDTH);
+    uint16_t strength = RIPPLE_GAIN - (tick * RIPPLE_GAIN) / RIPPLE_LIFE;
+    uint32_t level = ((crest * crest) / 255 * strength) / 255;
+    return level > 255 ? 255 : level;
+}
+
+#ifdef ENABLE_RGB_EFFECT_KEY_COLOR_RIPPLE
+extern HSV per_key_led[RGB_MATRIX_LED_COUNT];
+#endif
+
+// The keyboard stays dimly lit in the selected color; every key press flashes the key and sends out
+// a bright ring.
+static bool ripple_runner(effect_params_t *params, bool key_colors) {
+    RGB_MATRIX_USE_LIMITS(led_min, led_max);
+
+    uint8_t count = g_last_hit_tracker.count;
+    if (count > LED_HITS_TO_REMEMBER)
+        count = LED_HITS_TO_REMEMBER;
+
+    uint8_t speed = qadd8(rgb_matrix_config.speed, 1);
+    HSV background = rgb_matrix_config.hsv;
+    background.v = scale8(background.v, RIPPLE_BACKGROUND);
+    RGB base = rgb_matrix_hsv_to_rgb(background);
+
+    for (uint8_t i = led_min; i < led_max; i++) {
+        RGB_MATRIX_TEST_LED_FLAGS();
+        uint8_t level = 0;
+        uint8_t white = 0;
+        HSV hsv = rgb_matrix_config.hsv;
+        for (uint8_t j = 0; j < count; j++) {
+            uint16_t tick = scale16by8(g_last_hit_tracker.tick[j], speed);
+            if (tick >= RIPPLE_LIFE)
+                continue;
+            int16_t dx = g_led_config.point[i].x - g_last_hit_tracker.x[j];
+            int16_t dy = g_led_config.point[i].y - g_last_hit_tracker.y[j];
+            uint8_t ring = ripple_ring(sqrt16(dx * dx + dy * dy), tick);
+            uint8_t flash = 0;
+            if (g_last_hit_tracker.index[j] == i && tick < RIPPLE_FLASH) {
+                uint16_t glow = 320 - (tick * 320) / RIPPLE_FLASH;
+                if (glow > 255) {
+                    flash = (glow - 255) * 3;
+                    glow = 255;
+                }
+                if (glow > ring)
+                    ring = glow;
+            }
+            if (ring > level || (ring == level && flash > white)) {
+                level = ring;
+                white = flash;
+#ifdef ENABLE_RGB_EFFECT_KEY_COLOR_RIPPLE
+                if (key_colors) {
+                    hsv.h = per_key_led[g_last_hit_tracker.index[j]].h;
+                    hsv.s = per_key_led[g_last_hit_tracker.index[j]].s;
+                }
+#endif
+            }
+        }
+        RGB rgb = base;
+        if (level) {
+            RGB ring = rgb_matrix_hsv_to_rgb(hsv);
+            rgb.r = ripple_blend(ripple_blend(rgb.r, ring.r, level), hsv.v, white);
+            rgb.g = ripple_blend(ripple_blend(rgb.g, ring.g, level), hsv.v, white);
+            rgb.b = ripple_blend(ripple_blend(rgb.b, ring.b, level), hsv.v, white);
+        }
+        zmk_rgb_matrix_set_color(i, rgb.r, rgb.g, rgb.b);
+    }
+    return zmk_rgb_matrix_check_finished_leds(led_max);
+}
+
+// Rings in the selected color.
+bool ripple(effect_params_t *params) { return ripple_runner(params, false); }
+
+#ifdef ENABLE_RGB_EFFECT_KEY_COLOR_RIPPLE
+// Rings in the per-key color of the pressed key.
+bool key_color_ripple(effect_params_t *params) { return ripple_runner(params, true); }
+#endif
+
+#endif // ENABLE_RGB_EFFECT_RIPPLE
 
 #ifdef ENABLE_RGB_EFFECT_RUN
 HSV runner(HSV hsv, uint8_t i, uint8_t time) {
